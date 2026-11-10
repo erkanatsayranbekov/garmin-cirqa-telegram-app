@@ -1,0 +1,10 @@
+node_modules/
+.next/
+.env
+.env.local
+*.tsbuildinfo
+.pnpm-store/
+test-results/
+.playwright-mcp/
+.env.*
+!.env.example

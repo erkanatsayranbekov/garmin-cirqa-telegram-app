@@ -1,0 +1,16 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    ports: ["127.0.0.1:5432:5432"]
+    environment:
+      POSTGRES_DB: cirqa
+      POSTGRES_USER: cirqa
+      POSTGRES_PASSWORD: cirqa
+    volumes: [cirqa-db:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cirqa"]
+      interval: 3s
+      timeout: 2s
+      retries: 20
+volumes:
+  cirqa-db:
