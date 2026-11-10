@@ -30,6 +30,7 @@ import {
   type Detail,
   type Metric,
 } from "../core/model";
+import {readSnapshot,readSnapshotDetails} from "../core/snapshot";
 import { demoDate, demoDetail, demoOverview } from "../core/demo";
 import { formatted, labels } from "../core/labels";
 import type { FitActivity } from "../garmin/fit";
@@ -52,7 +53,7 @@ type View =
   | "settings"
   | "day";
 type Page = { view: View; day: string; id: string };
-type Mode = "preview" | "demo" | "auth" | "live" | "denied";
+type Mode = "snapshot" | "preview" | "demo" | "auth" | "live" | "denied";
 type Tg = {
   initData: string;
   colorScheme: string;
@@ -100,6 +101,7 @@ const seed: Metric[] = Object.entries(labels).map(
     grain: "день",
   }),
 );
+const snapshotKey="cirqa:local-file:v1";
 const themeKey = "cirqa:theme";
 const emptyDashboard = (today: string): Dashboard => ({
   today,
@@ -166,6 +168,17 @@ export default function App() {
     [fitBusy, sfb] = useState(false),
     [catalogError, setCatalogError] = useState(false);
   const demo = mode === "demo" || mode === "preview";
+  const [localBrowser,setLocalBrowser]=useState(false);
+  const [snapshotDetails,setSnapshotDetails]=useState<Record<string,Detail>>({});
+  function useSnapshot(text:string){
+    const data=readSnapshot(text);setSnapshotDetails(readSnapshotDetails(text));setData(data);sm("snapshot");
+    sp({...initial,day:data.days[data.days.length-1].date});se("");sn("");
+  }
+  async function openFile(file?:File){
+    if(!file)return;
+    try{if(file.size>2_000_000)throw Error("size");const text=await file.text();useSnapshot(text);try{sessionStorage.setItem(snapshotKey,text)}catch{}}
+    catch {sn("Не удалось прочитать файл сводки Garmin.")}
+  }
   useEffect(() => {
     let gone = false;
     let cleanup = () => {};
@@ -187,6 +200,10 @@ export default function App() {
         Boolean(window.Telegram?.WebApp?.initData) ||
         sessionStorage.getItem("cirqa:telegram") === "1";
       if (!inTelegram) {
+        const local=["localhost","127.0.0.1"].includes(location.hostname);
+        setLocalBrowser(local);
+        const file=local?sessionStorage.getItem(snapshotKey):null;
+        if(file){try{useSnapshot(file);return}catch{sessionStorage.removeItem(snapshotKey)}}
         if (sessionStorage.getItem("cirqa:demo") === "1") sm("demo");
         return;
       }
@@ -339,6 +356,7 @@ export default function App() {
         sd(demoDetail(page.day));
       return;
     }
+    if(mode==="snapshot"){sd(snapshotDetails[page.day]??null);return}
     if (mode !== "live") return;
     if (page.view === "metric")
       api<Detail>(
@@ -361,9 +379,9 @@ export default function App() {
     return () => {
       alive = false;
     };
-  }, [page, demo, mode]);
+  }, [page, demo, mode,snapshotDetails]);
   function enterDemo() {
-    sm("demo");
+    sessionStorage.removeItem(snapshotKey);sm("demo");
     setData(sample);
     sp(initial);
     sessionStorage.setItem("cirqa:demo", "1");
@@ -371,6 +389,7 @@ export default function App() {
     se("");
   }
   async function sync() {
+    if(mode==="snapshot"){document.getElementById("snapshot-file")?.click();return}
     if (busy) return;
     sb(true);
     sn("");
@@ -489,6 +508,7 @@ export default function App() {
             <Logo />
           </span>
           <div className="top-actions">
+            {localBrowser&&<label className="demo-chip" style={{cursor:"pointer"}}>Открыть сводку<input id="snapshot-file" type="file" accept=".json,application/json" hidden onChange={e=>{void openFile(e.target.files?.[0]);e.target.value=""}}/></label>}
             {demo ? (
               <button
                 className="demo-chip"
@@ -500,7 +520,7 @@ export default function App() {
             ) : (
               <span className="demo-chip">
                 <ShieldCheck size={14} />
-                {mode === "live" ? "Личный доступ" : "Telegram"}
+                {mode === "snapshot" ? "Мои данные" : mode === "live" ? "Личный доступ" : "Telegram"}
               </span>
             )}
             <button
@@ -578,7 +598,7 @@ export default function App() {
               )}
               {!demo && (
                 <div className="status-line">
-                  Получены{" "}
+                  {data.sync ? data.sync+" · " : ""}Получены{" "}
                   {data.retrieved
                     ? new Date(data.retrieved).toLocaleString("ru-RU", {
                         timeZone: "Asia/Almaty",
@@ -590,7 +610,7 @@ export default function App() {
                     onClick={sync}
                   >
                     <RefreshCw size={13} />
-                    {busy ? "Обновление…" : "Обновить"}
+                    {mode==="snapshot"?"Заменить файл":busy ? "Обновление…" : "Обновить"}
                   </button>
                 </div>
               )}
@@ -788,15 +808,16 @@ export default function App() {
                     <p>
                       {demo
                         ? "Деморежим. Все измерения синтетические."
-                        : "Garmin Connect Personal API · Asia/Almaty"}
+                        : (data.sync??"Garmin Connect Personal API")+" · Asia/Almaty"}
                     </p>
+                    {mode==="snapshot"&&<button className="outline" onClick={enterDemo}>Закрыть личную сводку</button>}
                     {Object.entries(data.statuses).map(([f, s]) => (
                       <p key={f}>
                         {f} · {reasons[s]}
                       </p>
                     ))}
                     <button className="outline" disabled={busy} onClick={sync}>
-                      <RefreshCw size={15} /> Обновить данные
+                      <RefreshCw size={15} /> {mode==="snapshot"?"Заменить файл":"Обновить данные"}
                     </button>
                   </div>
                 </div>

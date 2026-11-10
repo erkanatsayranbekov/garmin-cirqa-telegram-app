@@ -14,6 +14,7 @@ import { enabledFamilies, synchronize } from "../../../src/server/sync";
 import { db, overview } from "../../../src/server/db";
 import { metricDetail, workout, fitFor } from "../../../src/server/details";
 import { consentFor, journals } from "../../../src/garmin/normalize";
+import { storedSnapshot, fillMissingDays } from "../../../src/server/snapshot";
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 type Context = { params: Promise<{ path: string[] }> };
@@ -57,10 +58,11 @@ async function handle(req: Request, ctx: Context) {
     if (get && route === "catalog") return json(registry);
     authenticate(req);
     if (get && route === "overview") {
+      const snapshot = await storedSnapshot();
       const data = await overview(
         civil(),
         enabledFamilies().map((f) => f.name),
-      );
+      ).then(primary => fillMissingDays(primary,snapshot)).catch(e=>{if(snapshot)return snapshot;throw e});
       for (const day of data.days) {
         for (const key of Object.keys(day.values)) {
           const scope = consentFor(key);

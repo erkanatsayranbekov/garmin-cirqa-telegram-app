@@ -263,7 +263,7 @@ export function Overview({
                   ? "Максимум за день"
                   : "Уровень энергии"}
             </div>
-            {demo ? (
+            {demo || detail?.series.battery?.length ? (
               <EnergyChart points={detail?.series.battery ?? []} />
             ) : (
               <div className="energy-range">

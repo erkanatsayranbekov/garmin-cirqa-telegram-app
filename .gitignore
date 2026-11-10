@@ -8,3 +8,5 @@ test-results/
 .playwright-mcp/
 .env.*
 !.env.example
+
+.private/
