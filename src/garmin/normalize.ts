@@ -79,7 +79,7 @@ function sleepRecord(payload: unknown): unknown {
 function emptySleepRecord(row: unknown) {
   return object(row) && row.calendarDate == null &&
     Object.entries(row).every(([key, value]) =>
-      value == null || key === "nextSleepNeed" ||
+      value == null || key === "sleepNeed" || key === "nextSleepNeed" ||
       (["deviceRemCapable", "retro"].includes(key) && value === false),
     );
 }

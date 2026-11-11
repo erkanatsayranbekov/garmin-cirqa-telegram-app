@@ -56,7 +56,11 @@ test("PostgreSQL engine applies migration and replaces corrected/deleted rows, p
       deviceRemCapable: false, retro: false,
       nextSleepNeed: { baseline: null },
     };
-    await save("sleep", [night, placeholder]);
+    const forecastOnly = {
+      ...placeholder,
+      sleepNeed: { calendarDate: date, baseline: 480, actual: 510 },
+    };
+    await save("sleep", [night, placeholder, forecastOnly]);
     const stored = (await sql.query<{ values_json: Record<string, unknown> }>(
       "SELECT values_json FROM cirqa_daily WHERE family='sleep'",
     )).rows[0].values_json;
