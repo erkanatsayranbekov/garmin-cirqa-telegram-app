@@ -24,6 +24,33 @@ test("PostgreSQL engine applies migration and replaces corrected/deleted rows, p
       (await sql.query("SELECT values_json FROM cirqa_daily")).rows,
       [{ values_json: { sleep: 26700, "sleep.[].calendarDate": date } }],
     );
+    const start = Date.parse("2026-11-08T18:00:00Z");
+    const end = start + 26700 * 1000;
+    const night = {
+      calendarDate: date, sleepTimeSeconds: 26700,
+      sleepStartTimestampGMT: start, sleepEndTimestampGMT: end,
+      sleepStartTimestampLocal: start + 5 * 3600000,
+      sleepEndTimestampLocal: end + 5 * 3600000,
+    };
+    const placeholder = {
+      calendarDate: null, sleepTimeSeconds: null,
+      sleepStartTimestampGMT: null, sleepEndTimestampGMT: null,
+      deviceRemCapable: false, retro: false,
+      nextSleepNeed: { baseline: null },
+    };
+    await save("sleep", [night, placeholder]);
+    const stored = (await sql.query<{ values_json: Record<string, unknown> }>(
+      "SELECT values_json FROM cirqa_daily WHERE family='sleep'",
+    )).rows[0].values_json;
+    assert.equal(stored.sleep, 26700);
+    assert.equal(stored.sleepStart, "2026-11-08T18:00:00.000Z");
+    assert.equal(stored["sleep.[].sleepStartTimestampLocal"], "2026-11-08T23:00:00.000");
+    assert.equal(night.sleepStartTimestampGMT, start); // Input stays untouched.
+    await assert.rejects(save("sleep", [night, { ...placeholder, sleepTimeSeconds: 1 }]));
+    await assert.rejects(save("sleep", [{ ...night, sleepStartTimestampGMT: NaN }]));
+    assert.equal((await sql.query<{ values_json: Record<string, unknown> }>(
+      "SELECT values_json FROM cirqa_daily WHERE family='sleep'",
+    )).rows[0].values_json.sleep, 26700);
     const activity = {
       activityId: 123,
       startTimeLocal: date + " 14:30:00",

@@ -56,6 +56,33 @@ export function reading(payload: unknown, path: string): Reading {
   const values = pick(payload, path).filter(scalar);
   return { values };
 }
+function sleepRecord(payload: unknown): unknown {
+  if (!object(payload)) return payload;
+  const record = { ...payload };
+  // Personal API returns epoch milliseconds for these fields even though its
+  // published schema describes date-time strings. Keep one canonical format.
+  for (const field of [
+    "sleepStartTimestampGMT", "sleepEndTimestampGMT",
+    "sleepStartTimestampLocal", "sleepEndTimestampLocal",
+    "autoSleepStartTimestampGMT", "autoSleepEndTimestampGMT",
+  ]) {
+    const value = record[field];
+    if (typeof value !== "number") continue;
+    if (!Number.isSafeInteger(value) || value < 0 || value > 8.64e15)
+      throw new GarminError("schema");
+    const iso = new Date(value).toISOString();
+    // Local fields describe wall time, not a UTC instant.
+    record[field] = field.endsWith("Local") ? iso.slice(0, -1) : iso;
+  }
+  return record;
+}
+function emptySleepRecord(row: unknown) {
+  return object(row) && row.calendarDate == null &&
+    Object.entries(row).every(([key, value]) =>
+      value == null || key === "nextSleepNeed" ||
+      (["deviceRemCapable", "retro"].includes(key) && value === false),
+    );
+}
 export function partition(f: Family, payload: unknown, dates: string[]) {
   const byDate: Record<string, unknown> = {};
   if (f.list === undefined) {
@@ -75,10 +102,13 @@ export function partition(f: Family, payload: unknown, dates: string[]) {
     throw new GarminError("schema");
   const map = new Map(dates.map((d) => [d, [] as unknown[]]));
   for (const row of Array.isArray(rows) ? rows : []) {
+    // Garmin can append an undated placeholder before a sleep is recorded.
+    // It must not invalidate the other nights or fabricate a zero-duration night.
+    if (f.name === "sleep" && emptySleepRecord(row)) continue;
     const raw = object(row) ? row[f.date!] : null;
     if (typeof raw !== "string" || !/^\d{4}-\d{2}-\d{2}/.test(raw))
       throw new GarminError("schema");
-    map.get(raw.slice(0, 10))?.push(row);
+    map.get(raw.slice(0, 10))?.push(f.name === "sleep" ? sleepRecord(row) : row);
   }
   for (const [d, items] of map)
     byDate[d] = f.list ? { [f.list]: items } : items;
@@ -137,6 +167,7 @@ export function activityRecord(v: unknown): Activity {
   };
 }
 export function detailFor(family: string, payload: unknown): Detail {
+  if (family === "night") payload = sleepRecord(payload);
   const readings: Record<string, Reading> = {};
   for (const m of registry) {
     if (family !== m.family || m.reason) continue;
