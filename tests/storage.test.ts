@@ -5,6 +5,24 @@ import { PGlite } from "@electric-sql/pglite";
 import { persistBatch } from "../src/server/sync";
 import { transaction } from "../src/server/db";
 import { familyByName } from "../src/garmin/families";
+import { acquireSyncLock, releaseSyncLock } from "../src/server/sync-lock";
+test("sync mutex releases after success and SQL failure, allowing the next invocation", async () => {
+  const sql = new PGlite();
+  const count = async () => (await sql.query<{ n: number }>(
+    "SELECT count(*)::int AS n FROM pg_locks WHERE locktype='advisory'",
+  )).rows[0].n;
+  try {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      assert.equal(await acquireSyncLock(sql), true);
+      assert.equal(await count(), 1);
+      if (attempt === 1) await assert.rejects(sql.query("SELECT 1/0"));
+      await releaseSyncLock(sql);
+      assert.equal(await count(), 0);
+    }
+  } finally {
+    await sql.close();
+  }
+});
 test("PostgreSQL engine applies migration and replaces corrected/deleted rows, preserving last good batch on rollback", async () => {
   const sql = new PGlite();
   const date = "2026-11-09";

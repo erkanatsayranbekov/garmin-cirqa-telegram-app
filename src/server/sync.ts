@@ -11,6 +11,7 @@ import {
 } from "../garmin/normalize";
 import { civil, range, shift, type State } from "../core/model";
 import { db, saveFamily, transaction, type SqlWriter } from "./db";
+import { acquireSyncLock, releaseSyncLock } from "./sync-lock";
 export function enabledFamilies() {
   const consents = journals();
   return families.filter(
@@ -56,18 +57,15 @@ export async function persistBatch(
     await saveFamily(c, f.name, normalize(f.name, day, payload), payload);
   }
 }
-const LOCK = 19471110;
 export async function synchronize(
   full = false,
   client?: GarminClient,
   today = civil(),
 ) {
   const lock = await db().connect();
-  let held = false;
   const statuses: Record<string, State> = {};
   try {
-    held = (await lock.query("SELECT pg_try_advisory_lock($1) AS ok", [LOCK]))
-      .rows[0].ok;
+    const held = await acquireSyncLock(lock);
     if (!held) return { busy: true, statuses };
     const garmin = client ?? new GarminClient(),
       queue = enabledFamilies().filter((f) =>
@@ -99,6 +97,9 @@ export async function synchronize(
               dates = range(cursor, width).filter((d) => d >= min);
             try {
               const payload = await fetchBatch(garmin, f, start, cursor);
+              // Keep the lock transaction alive during a full history import,
+              // and stop writing if its connection/lock was lost.
+              await lock.query("SELECT 1");
               const next: string | null =
                 start === min ? null : shift(start, -1);
               await transaction(c, async () => {
@@ -112,6 +113,7 @@ export async function synchronize(
               if (!next) break;
               cursor = next;
             } catch (e) {
+              await lock.query("SELECT 1");
               const state = stateOf(e),
                 retry = e instanceof GarminError ? e.retryAt : null;
               statuses[f.name] = state;
@@ -146,8 +148,10 @@ export async function synchronize(
             const recent = range(today, 3);
             try {
               const raw = await fetchBatch(garmin, f, recent[0], today);
+              await lock.query("SELECT 1");
               await transaction(c, () => persistBatch(c, f!, recent, raw));
             } catch (e) {
+              await lock.query("SELECT 1");
               statuses[f.name] = stateOf(e);
             }
           }
@@ -161,10 +165,13 @@ export async function synchronize(
     if (failed?.status === "rejected") throw failed.reason;
     return { busy: false, statuses };
   } finally {
+    let discard = false;
     try {
-      if (held) await lock.query("SELECT pg_advisory_unlock($1)", [LOCK]);
+      await releaseSyncLock(lock);
+    } catch {
+      discard = true;
     } finally {
-      lock.release();
+      lock.release(discard);
     }
   }
 }
